@@ -73,21 +73,27 @@ td select { max-width:340px; } .scroll { overflow-x:auto; } tr.total td { font-w
 const DB = /*__DATA__*/null;
 const NUT = [["kcal","Energy kcal"],["prot","Protein g"],["fat","Fat g"],["cho","Carb g"],["fib","Fibre g"],["sug","Sugars g"],["sat","Sat. fat g"],["mufa","MUFA g"],["pufa","PUFA g"],["n6","n-6 g"],["ala","ALA g"],["lcn3","LC n-3 g"]];
 // index of DB.cols: PROT,FAT,CHO,FIBT,SUGAR,FASAT,FAMS,FAPU,n6,ala,lc_n3 -> row offset 3
-function per100(f){ const v=f.slice(3).map(x=>x==null?0:x); const [p,fa,c,fi,su,sa,mu,pu,n6,al,lc]=v;
+function per100(f){ const v=f.slice(3,3+11).map(x=>x==null?0:x); const [p,fa,c,fi,su,sa,mu,pu,n6,al,lc]=v;
   return {kcal:4*p+9*fa+4*c+2*fi,prot:p,fat:fa,cho:c,fib:fi,sug:su,sat:sa,mufa:mu,pufa:pu,n6:n6,ala:al,lcn3:lc}; }
 const STOP=new Set(["w","wo","a","the","of","and","with","raw","g","gram","grams","fresh"]);
 const norm=s=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9% ]+/g," ").replace(/\s+/g," ").trim();
 const toks=s=>norm(s).split(" ").filter(t=>t&&!STOP.has(t));
-const stem=t=>t.length>3?t.replace(/(es|s)$/,""):t;
+const stem=t=>t.length>3?(/(ss|sh|ch|x|o)es$/.test(t)?t.slice(0,-2):/[^s]s$/.test(t)?t.slice(0,-1):t):t;
 const SYN={cooked:["boiled","baked","fried"],cook:["boiled"],boil:["boiled"],bake:["baked"],fry:["fried"],steamed:["boiled"]};
-const DRYW=["dried","dry","uncooked","powder","conc"];
+const stemSet=a=>new Set(a.map(stem));
+const DISH=stemSet(["pie","cake","soup","jam","juice","sauce","pudding","salad","stew","drink","cookie","biscuit","bisquit","candy","chips","puree","compote","spread","mixture","dessert","smoothie","snack","filled","stuffed","casserole","gratin","pastry","bun","muffin","ice","cream","dressing","marmalade","sandwich","pizza","burger","porridge","flavour","flavoured","crisps","paste"]);
+const DRYW0=["dried","dry","uncooked","powder","conc","canned","stewed","baked","fried","smoked","salted","cured","sprouts","puffs","ham","chocolate"];
+const DRYW=DRYW0.map(stem);
+const MINOR=stemSet(["fat","fortified","vitamin","d","ug","added","unsalted","salt","e","g","rtd","app"]);
+const SYN2={yogurt:"yoghurt",yoghurt:"yogurt",oatmeal:"oat",oat:"oat",coffee:"coffee",noodle:"noodle"};
 const IDX=DB.foods.map((f,i)=>({i,n:norm(f[0]),t:new Set(toks(f[0]).map(stem))}));
-function candidates(q,src,k=8){ const qt=toks(q).map(stem); if(!qt.length) return [];
+function candidates(q,src,k=8){ const qt=toks(q).map(stem).flatMap(t=>SYN2[t]?[t]:[t]); if(!qt.length) return [];
   const out=[]; for(const e of IDX){ if(src&&DB.foods[e.i][1]!==src) continue;
-    let hit=0; for(const t of qt){ if(e.t.has(t)) hit++; else if((SYN[t]||[]).some(x=>e.t.has(x))) hit+=0.9; else if(e.n.includes(t)) hit+=0.5; }
-    if(!hit) continue; const first=e.t.has(qt[0])?0.3:0; const extra=e.t.size-Math.ceil(hit);
+    let hit=0; for(const t of qt){ if(e.t.has(t)) hit++; else if((SYN[t]||[]).some(x=>e.t.has(x))) hit+=0.9; else if(SYN2[t]&&e.t.has(SYN2[t])) hit+=0.95; else if(e.n.includes(t)) hit+=0.5; }
+    if(!hit) continue; const first=e.n.split(" ")[0].replace(/s$/,"")===qt[0]||e.n.startsWith(qt[0])?0.5:0; const extra=[...e.t].filter(w=>!qt.includes(w)&&!MINOR.has(w)&&!/%|^\d/.test(w)).length;
+    const dish=[...e.t].filter(w=>DISH.has(w)&&!qt.includes(w)).length?0.4:0;
     const dry=DRYW.some(w=>e.t.has(w)&&!qt.includes(w))?0.3:0;
-    const score=hit/qt.length+first-0.1*Math.max(0,extra)-0.001*e.n.length-dry+(e.n===norm(q)?1:0);
+    const score=hit/qt.length+first-0.1*Math.max(0,extra)-0.001*e.n.length-dry-dish+(e.n===norm(q)?1:0);
     out.push([score,e.i]); }
   out.sort((a,b)=>b[0]-a[0]||DB.foods[a[1]][0].length-DB.foods[b[1]][0].length);
   return out.slice(0,k); }
