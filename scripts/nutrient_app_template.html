@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Food record to nutrients</title>
+<style>
+:root { --bg:#fbfaf7; --fg:#1d1d1b; --muted:#5f5e58; --card:#fff; --line:#e4e2dc; --accent:#2f6f4f; --warn:#a35a00; }
+@media (prefers-color-scheme: dark) { :root { --bg:#151614; --fg:#ecebe6; --muted:#a3a29b; --card:#1f201d; --line:#33342f; --accent:#7cc39b; --warn:#e0a050; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main { max-width:1000px; margin:0 auto; padding:32px 16px 64px; }
+h1 { font-size:1.6rem; margin:0 0 4px; } h2 { font-size:1.15rem; margin:28px 0 8px; }
+.lead,.muted { color:var(--muted); }
+textarea { width:100%; height:170px; font:13px/1.4 ui-monospace,Menlo,Consolas,monospace; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:10px; }
+button,select,input { font:inherit; color:var(--fg); background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 12px; }
+button { cursor:pointer; } button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+.row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+table { border-collapse:collapse; width:100%; background:var(--card); border:1px solid var(--line); font-size:13px; }
+th,td { padding:5px 8px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+th:first-child,td:first-child,td.l,th.l { text-align:left; } th { background:var(--bg); position:sticky; top:0; }
+td select { max-width:340px; } .scroll { overflow-x:auto; } tr.total td { font-weight:600; }
+.bad { color:var(--warn); } small { color:var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<h1>Food record to nutrients</h1>
+<p class="lead">Paste a food record, check the matched foods, get consumed nutrients per meal and per day. Runs entirely in your browser; nothing is uploaded. Reference tables: Swedish Livsmedelsverket and Finnish Fineli (per 100 g, macronutrients and fatty acid classes only).</p>
+
+<h2>1. Food record</h2>
+<p class="muted">One item per line. Formats: <code>day,meal,food,grams</code> (header optional), <code>food,grams</code>, or free text such as <code>150 g oatmeal porridge</code>. Foods are matched by name (English names from the tables).</p>
+<textarea id="inp">day,meal,food,grams
+1,breakfast,rye bread,60
+1,breakfast,butter,10
+1,breakfast,milk 1.5% fat,200
+1,lunch,chicken breast cooked,120
+1,lunch,boiled potato,200
+1,lunch,carrot raw,80
+1,snack,apple,150
+2,breakfast,oatmeal porridge,250
+2,dinner,salmon baked,130
+2,dinner,rice cooked,180</textarea>
+<div class="row">
+  <button class="primary" id="go">Calculate</button>
+  <input type="file" id="file" accept=".csv,.txt,.tsv">
+  <label>Source <select id="src"><option value="">SE + FI</option><option>SE</option><option>FI</option></select></label>
+</div>
+
+<h2>2. Matched foods</h2>
+<p class="muted">The best name match is chosen automatically. Change it if it is wrong; rows with a weak match are marked.</p>
+<div class="scroll"><table id="items"></table></div>
+
+<h2>3. Energy requirement (optional)</h2>
+<div class="row">
+  <label>Sex <select id="sex"><option>F</option><option>M</option></select></label>
+  <label>Age <input id="age" type="number" value="35" style="width:70px"></label>
+  <label>Weight kg <input id="wt" type="number" value="70" style="width:80px"></label>
+  <label>Height cm <input id="ht" type="number" value="170" style="width:80px"></label>
+  <label>Activity <select id="pal"><option value="1.4">Light (1.4)</option><option value="1.55" selected>Moderate (1.55)</option><option value="1.75">Active (1.75)</option></select></label>
+</div>
+<p class="muted" id="req"></p>
+
+<h2>4. Results</h2>
+<div class="row"><button id="dl">Download results (CSV)</button></div>
+<div class="scroll"><table id="byday"></table></div>
+<h2>By meal</h2>
+<div class="scroll"><table id="bymeal"></table></div>
+<p class="muted">Energy is estimated from the macronutrients (4 kcal/g protein and carbohydrate, 9 kcal/g fat, 2 kcal/g fibre), because the tables do not all carry energy. Missing values count as 0 and are not flagged per nutrient. Requirement uses Harris-Benedict (revised, Roza and Shizgal 1984) times the activity factor. Not medical advice.</p>
+<p class="muted">Data: Source: Swedish Food Agency (Livsmedelsdatabasen, CC BY 4.0); Fineli, Finnish Institute for Health and Welfare (THL). Code: <a href="https://github.com/pho3nix96/dietary-db">pho3nix96/dietary-db</a>.</p>
+</main>
+<script>
+const DB = /*__DATA__*/null;
+const NUT = [["kcal","Energy kcal"],["prot","Protein g"],["fat","Fat g"],["cho","Carb g"],["fib","Fibre g"],["sug","Sugars g"],["sat","Sat. fat g"],["mufa","MUFA g"],["pufa","PUFA g"],["n6","n-6 g"],["ala","ALA g"],["lcn3","LC n-3 g"]];
+// index of DB.cols: PROT,FAT,CHO,FIBT,SUGAR,FASAT,FAMS,FAPU,n6,ala,lc_n3 -> row offset 3
+function per100(f){ const v=f.slice(3).map(x=>x==null?0:x); const [p,fa,c,fi,su,sa,mu,pu,n6,al,lc]=v;
+  return {kcal:4*p+9*fa+4*c+2*fi,prot:p,fat:fa,cho:c,fib:fi,sug:su,sat:sa,mufa:mu,pufa:pu,n6:n6,ala:al,lcn3:lc}; }
+const STOP=new Set(["w","wo","a","the","of","and","with","raw","g","gram","grams","fresh"]);
+const norm=s=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9% ]+/g," ").replace(/\s+/g," ").trim();
+const toks=s=>norm(s).split(" ").filter(t=>t&&!STOP.has(t));
+const stem=t=>t.length>3?t.replace(/(es|s)$/,""):t;
+const SYN={cooked:["boiled","baked","fried"],cook:["boiled"],boil:["boiled"],bake:["baked"],fry:["fried"],steamed:["boiled"]};
+const DRYW=["dried","dry","uncooked","powder","conc"];
+const IDX=DB.foods.map((f,i)=>({i,n:norm(f[0]),t:new Set(toks(f[0]).map(stem))}));
+function candidates(q,src,k=8){ const qt=toks(q).map(stem); if(!qt.length) return [];
+  const out=[]; for(const e of IDX){ if(src&&DB.foods[e.i][1]!==src) continue;
+    let hit=0; for(const t of qt){ if(e.t.has(t)) hit++; else if((SYN[t]||[]).some(x=>e.t.has(x))) hit+=0.9; else if(e.n.includes(t)) hit+=0.5; }
+    if(!hit) continue; const first=e.t.has(qt[0])?0.3:0; const extra=e.t.size-Math.ceil(hit);
+    const dry=DRYW.some(w=>e.t.has(w)&&!qt.includes(w))?0.3:0;
+    const score=hit/qt.length+first-0.1*Math.max(0,extra)-0.001*e.n.length-dry+(e.n===norm(q)?1:0);
+    out.push([score,e.i]); }
+  out.sort((a,b)=>b[0]-a[0]||DB.foods[a[1]][0].length-DB.foods[b[1]][0].length);
+  return out.slice(0,k); }
+function parse(text){ const rows=[]; for(let line of text.split(/\r?\n/)){ line=line.trim(); if(!line) continue;
+    let m, p=line.split(/[,;\t]/).map(s=>s.trim());
+    if(p.length>=4){ const g=parseFloat(p[p.length-1].replace(",",".")); if(isNaN(g)){ continue; } rows.push({day:p[0],meal:p[1],food:p.slice(2,-1).join(", "),g}); }
+    else if(p.length===2&&!isNaN(parseFloat(p[1]))) rows.push({day:"1",meal:"-",food:p[0],g:parseFloat(p[1])});
+    else if(m=line.match(/^(\d+(?:[.,]\d+)?)\s*(?:g|gr|grams?)?\s+(.+)$/i)) rows.push({day:"1",meal:"-",food:m[2],g:parseFloat(m[1].replace(",","."))});
+    else if(m=line.match(/^(.+?)\s+(\d+(?:[.,]\d+)?)\s*g$/i)) rows.push({day:"1",meal:"-",food:m[1],g:parseFloat(m[2].replace(",","."))}); }
+  return rows; }
+let items=[];
+const $=id=>document.getElementById(id), esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function run(){ items=parse($("inp").value).map(r=>{ const c=candidates(r.food,$("src").value); return {...r,cands:c,sel:c.length?c[0][1]:null,score:c.length?c[0][0]:0}; }); renderItems(); renderResults(); }
+function renderItems(){ let h="<tr><th>Day</th><th>Meal</th><th class=l>Food as written</th><th>g</th><th class=l>Matched to</th></tr>";
+  items.forEach((it,k)=>{ const opts=it.cands.map(([s,i])=>`<option value="${i}"${i===it.sel?" selected":""}>${esc(DB.foods[i][0])} (${DB.foods[i][1]})</option>`).join("");
+    const weak=it.sel==null||it.score<0.7;
+    h+=`<tr><td>${esc(it.day)}</td><td>${esc(it.meal)}</td><td class=l>${esc(it.food)}</td><td>${it.g}</td><td class=l>${it.sel==null?'<span class=bad>no match</span>':`<select data-k="${k}">${opts}</select>`}${weak&&it.sel!=null?' <span class=bad>weak match</span>':""}</td></tr>`; });
+  $("items").innerHTML=h; document.querySelectorAll("#items select").forEach(s=>s.onchange=e=>{ items[+s.dataset.k].sel=+s.value; renderResults(); }); }
+function req(){ const w=+$("wt").value,h=+$("ht").value,a=+$("age").value,pal=+$("pal").value;
+  const bmr=$("sex").value==="M"?88.362+13.397*w+4.799*h-5.677*a:447.593+9.247*w+3.098*h-4.330*a; return bmr*pal; }
+function agg(keyf){ const m=new Map(); for(const it of items){ if(it.sel==null) continue; const n=per100(DB.foods[it.sel]); const key=keyf(it);
+    if(!m.has(key.join("\u0001"))) m.set(key.join("\u0001"),{key,v:Object.fromEntries(NUT.map(x=>[x[0],0]))});
+    const o=m.get(key.join("\u0001")).v; for(const [k] of NUT) o[k]+=n[k]*it.g/100; } return [...m.values()]; }
+const f1=x=>x.toFixed(1);
+function table(el,rows,heads,extra){ let h="<tr>"+heads.map((x,i)=>`<th class="${i<heads.length-0&&i<rows.hk?'l':''}">${x}</th>`).join("")+NUT.map(n=>`<th>${n[1]}</th>`).join("")+(extra?"<th>% of requirement</th>":"")+"</tr>";
+  for(const r of rows){ h+="<tr>"+r.key.map(k=>`<td class=l>${esc(k)}</td>`).join("")+NUT.map(n=>`<td>${f1(r.v[n[0]])}</td>`).join("")+(extra?`<td>${Math.round(100*r.v.kcal/extra)}%</td>`:"")+"</tr>"; }
+  el.innerHTML=h; }
+let RES={};
+function renderResults(){ const R=req(); $("req").textContent=`Estimated energy requirement: ${Math.round(R)} kcal/day.`;
+  const nd=new Set(items.filter(i=>i.sel!=null).map(i=>i.day)).size;
+  const days=agg(i=>[i.day]).sort((a,b)=>a.key[0].localeCompare(b.key[0],undefined,{numeric:true}));
+  if(days.length>1){ const mean={key:["Mean per day"],v:Object.fromEntries(NUT.map(n=>[n[0],days.reduce((s,d)=>s+d.v[n[0]],0)/days.length]))}; days.push(mean); }
+  const meals=agg(i=>[i.day,i.meal]).sort((a,b)=>a.key[0].localeCompare(b.key[0],undefined,{numeric:true}));
+  table($("byday"),days.map(d=>d),["Day"],R); table($("bymeal"),meals,["Day","Meal"],R);
+  // meal rows: % of daily requirement
+  RES={days,meals,R}; }
+$("go").onclick=run; ["sex","age","wt","ht","pal"].forEach(id=>$(id).oninput=()=>items.length&&renderResults());
+$("file").onchange=e=>{ const f=e.target.files[0]; if(!f) return; f.text().then(t=>{ $("inp").value=t; run(); }); };
+$("dl").onclick=()=>{ const q=s=>'"'+String(s).replace(/"/g,'""')+'"';
+  let c="level,day,meal,"+NUT.map(n=>n[1]).join(",")+"\n";
+  for(const d of RES.days||[]) c+=["day",q(d.key[0]),""].join(",")+","+NUT.map(n=>d.v[n[0]].toFixed(2)).join(",")+"\n";
+  for(const m of RES.meals||[]) c+=["meal",q(m.key[0]),q(m.key[1])].join(",")+","+NUT.map(n=>m.v[n[0]].toFixed(2)).join(",")+"\n";
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([c],{type:"text/csv"})); a.download="nutrients.csv"; a.click(); };
+run();
+</script>
+</body>
+</html>
