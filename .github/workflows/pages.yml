@@ -28,7 +28,7 @@ jobs:
       - name: Assemble site
         run: |
           mkdir -p _site
-          cp site/index.html _site/
+          cp site/index.html site/nutrients.html _site/
           cp artifacts/nordic-food-space-map.html artifacts/food-group-servings.html artifacts/food-cointake-graph.html _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
